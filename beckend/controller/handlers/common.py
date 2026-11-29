@@ -120,28 +120,107 @@ def register_common_handlers(bot, db, finance, user_data, ui_refs):
             is_archive=True
         )
 
-    @bot.callback_query_handler(func=lambda call: call.data == "finance_view")
+    @bot.callback_query_handler(func=lambda call: call.data == "finance_view" or call.data.startswith("finance_year_"))
     @safe_handler(bot)
     def show_finance_report(call):
-        data = finance.get_global_report()
+        chat_id = call.message.chat.id
+        msg_id = call.message.message_id
+        
+        available_years = finance.get_available_years()
+        if not available_years:
+            available_years = [datetime.now().year]
 
-        report_text = (
-            "📊 <b>ФИНАНСОВЫЙ ОТЧЕТ (ВСЕ)</b>\n"
-            "──────────────────────────\n"
-            f"💰 <b>Всего зашло:</b> <code>{data['total_income']} PLN</code>\n"
-            f"📖 <b>Отработано:</b> <code>{data['total_spent']} PLN</code>\n"
-            f"⏳ <b>В системе:</b> <code>{data['balance_in_system']} PLN</code>\n"
-            f"🔴 <b>Общий долг:</b> <code>{data['total_debt']} PLN</code>\n"
-            "──────────────────────────\n"
-            "<i>Расчет на основе транзакций</i>"
-        )
+        # Определяем режим: общий отчет или конкретный год
+        selected_year = None
+        if call.data.startswith("finance_year_"):
+            year_part = call.data.replace("finance_year_", "")
+            if year_part.isdigit():
+                selected_year = int(year_part)
+                if selected_year not in available_years:
+                    selected_year = available_years[-1]
 
         markup = types.InlineKeyboardMarkup()
+
+        # ---------------------------------------------------------------------
+        # РЕЖИМ 1: ОТЧЕТ ЗА КОНКРЕТНЫЙ ГОД (с навигацией Вперед / Назад)
+        # ---------------------------------------------------------------------
+        if selected_year is not None:
+            y_data = finance.get_yearly_report(selected_year)
+            g_data = finance.get_global_report()
+
+            inc = f"{y_data['total_income']:,}".replace(",", " ")
+            spent = f"{y_data['total_spent']:,}".replace(",", " ")
+            net = f"{y_data['net_balance']:,}".replace(",", " ")
+            sys_bal = f"{g_data['balance_in_system']:,}".replace(",", " ")
+            debt = f"{g_data['total_debt']:,}".replace(",", " ")
+
+            report_text = (
+                f"📊 <b>ФИНАНСОВЫЙ ОТЧЕТ ЗА {selected_year} ГОД</b>\n"
+                "──────────────────────────\n"
+                f"💰 <b>Зашло за год:</b> <code>{inc} PLN</code>\n"
+                f"📖 <b>Отработано:</b> <code>{spent} PLN</code>\n"
+                f"📈 <b>Сальдо за год:</b> <code>{net} PLN</code>\n"
+                "──────────────────────────\n"
+                f"⏳ <b>В системе (всего):</b> <code>{sys_bal} PLN</code>\n"
+                f"🔴 <b>Общий долг:</b> <code>{debt} PLN</code>"
+            )
+
+            # Кнопки листания годов: ⬅️ | • 2026 • | ➡️
+            idx = available_years.index(selected_year)
+            nav_buttons = []
+
+            if idx > 0:
+                prev_yr = available_years[idx - 1]
+                nav_buttons.append(types.InlineKeyboardButton(f"⬅️ {prev_yr}", callback_data=f"finance_year_{prev_yr}"))
+            else:
+                nav_buttons.append(types.InlineKeyboardButton("·", callback_data="ignore_nav"))
+
+            nav_buttons.append(types.InlineKeyboardButton(f"📅 {selected_year}", callback_data="ignore_nav"))
+
+            if idx < len(available_years) - 1:
+                next_yr = available_years[idx + 1]
+                nav_buttons.append(types.InlineKeyboardButton(f"{next_yr} ➡️", callback_data=f"finance_year_{next_yr}"))
+            else:
+                nav_buttons.append(types.InlineKeyboardButton("·", callback_data="ignore_nav"))
+
+            markup.row(*nav_buttons)
+            markup.add(types.InlineKeyboardButton("🌐 За всё время", callback_data="finance_view"))
+
+        # ---------------------------------------------------------------------
+        # РЕЖИМ 2: ОБЩИЙ ОТЧЕТ ЗА ВСЁ ВРЕМЯ
+        # ---------------------------------------------------------------------
+        else:
+            data = finance.get_global_report()
+
+            inc = f"{data['total_income']:,}".replace(",", " ")
+            spent = f"{data['total_spent']:,}".replace(",", " ")
+            sys_bal = f"{data['balance_in_system']:,}".replace(",", " ")
+            debt = f"{data['total_debt']:,}".replace(",", " ")
+
+            report_text = (
+                "📊 <b>ФИНАНСОВЫЙ ОТЧЕТ (ВСЕ)</b>\n"
+                "──────────────────────────\n"
+                f"💰 <b>Всего зашло:</b> <code>{inc} PLN</code>\n"
+                f"📖 <b>Отработано:</b> <code>{spent} PLN</code>\n"
+                f"⏳ <b>В системе:</b> <code>{sys_bal} PLN</code>\n"
+                f"🔴 <b>Общий долг:</b> <code>{debt} PLN</code>\n"
+                "──────────────────────────\n"
+                "<i>Расчет на основе транзакций</i>"
+            )
+
+            # Кнопка перехода к выбору года (откроет последний доступный год)
+            latest_year = available_years[-1]
+            markup.add(types.InlineKeyboardButton("📅 Выбрать год", callback_data=f"finance_year_{latest_year}"))
+
         markup.add(types.InlineKeyboardButton("🔙 Назад", callback_data="main_menu"))
 
-        bot.edit_message_text(report_text, call.message.chat.id, call.message.message_id, 
-                            reply_markup=markup, parse_mode="HTML")
-
+        bot.edit_message_text(
+            report_text,
+            chat_id,
+            msg_id,
+            reply_markup=markup,
+            parse_mode="HTML"
+        )
     @bot.callback_query_handler(func=lambda call: call.data.startswith("report_"))
     @safe_handler(bot)
     def handle_finance_reports(call):
@@ -251,6 +330,7 @@ def register_common_handlers(bot, db, finance, user_data, ui_refs):
     
     # --- 1. РЕНДЕР СЕТКИ МЕСЯЦЕВ ---
     @bot.callback_query_handler(func=lambda call: call.data.startswith("open_months_"))
+    @safe_handler(bot)
     def handle_open_months(call):
         # Разбираем callback: open_months_{student_id}_{mode}_{year}
         parts = call.data.split("_")
@@ -270,6 +350,7 @@ def register_common_handlers(bot, db, finance, user_data, ui_refs):
 
     # --- 2. РЕНДЕР СЕТКИ ГОДОВ ---
     @bot.callback_query_handler(func=lambda call: call.data.startswith("open_years_"))
+    @safe_handler(bot)
     def handle_open_years(call):
         # Разбираем callback: open_years_{student_id}_{mode}_{current_year}
         parts = call.data.split("_")
