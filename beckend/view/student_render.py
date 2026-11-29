@@ -125,12 +125,14 @@ def render_student_card(bot, chat_id, student_data, finance, is_edit=False, is_s
 
 def render_student_list(bot, chat_id, students, finance, edit_msg_id=None, is_archive=False):
     builder = AlignedMarkup(row_width=1)
+    divider = "─" * 24
 
     if not students:
-        msg_text = "🔎 <b>Архив пуст</b>" if is_archive else "🔎 <b>Активных учеников нет</b>"
+        empty_title = "🔎 <b>Архив пуст</b>" if is_archive else "🔎 <b>Активных учеников нет</b>"
+        msg_text = f"{empty_title}\n{divider}"
     else:
         title = "📁 <b>АРХИВ УЧЕНИКОВ</b>" if is_archive else "👥 <b>АКТИВНЫЕ УЧЕНИКИ</b>"
-        msg_text = f"{title} ({len(students)})"
+        msg_text = f"{title} ({len(students)})\n{divider}"
 
         structured_items = []
         for s in students:
